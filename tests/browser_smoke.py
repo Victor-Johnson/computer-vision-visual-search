@@ -1,5 +1,7 @@
 """Exercise the app in a browser; set CAPTURE_SCREENSHOTS=0 for live verification."""
 import os
+from io import BytesIO
+from PIL import Image
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -75,8 +77,11 @@ with sync_playwright() as p:
     settled(page)
     expect(panel.get_by_role('button', name='Find photos like this')).to_have_count(10)
     page.get_by_text('Upload a photo', exact=True).click()
-    image_path = next((ROOT / 'data/MSRC_ObjCategImageDatabase_v2/Images').glob('*.bmp'))
-    page.locator('input[type=file]').set_input_files(str(image_path))
+    upload = BytesIO()
+    Image.new('RGB', (32, 32), (80, 140, 200)).save(upload, format='PNG')
+    page.locator('input[type=file]').set_input_files(
+        {'name': 'test-photo.png', 'mimeType': 'image/png', 'buffer': upload.getvalue()}
+    )
     expect(page.get_by_role('button', name='Find similar photos', exact=True)).to_be_enabled()
     page.wait_for_timeout(500)
     page.get_by_role('button', name='Find similar photos', exact=True).click()

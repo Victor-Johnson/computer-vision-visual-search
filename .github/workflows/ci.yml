@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: visual-search-ci
+      CAPTURE_SCREENSHOTS: '0'
+      VISUAL_SEARCH_URL: http://127.0.0.1:18501
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install test dependencies
+        run: |
+          pip install -r requirements-dev.txt
+          python -m playwright install --with-deps chromium
+      - name: Unit and Streamlit tests
+        run: python -m pytest -q --junitxml=test-results.xml
+      - name: Validate deployment script and Compose configuration
+        run: |
+          bash -n scripts/deploy.sh
+          docker compose config --quiet
+          PROXY_NETWORK=proxy-network docker compose -f compose.yaml -f deploy/compose.npm.yaml config --quiet
+      - name: Build production image and seed isolated test volume
+        run: |
+          docker compose build app
+          docker compose run --rm -T app python - < tests/seed_ci_dataset.py
+      - name: Test browser through Nginx
+        run: |
+          docker compose -f compose.yaml -f deploy/compose.smoke.yaml up -d --wait --wait-timeout 120
+          python tests/browser_smoke.py
+      - name: Collect diagnostics
+        if: always()
+        run: docker compose -f compose.yaml -f deploy/compose.smoke.yaml logs --no-color > container-logs.txt 2>&1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-diagnostics
+          path: |
+            test-results.xml
+            container-logs.txt
+          retention-days: 7
+      - name: Clean up isolated CI containers and volume
+        if: always()
+        run: docker compose -f compose.yaml -f deploy/compose.smoke.yaml down -v

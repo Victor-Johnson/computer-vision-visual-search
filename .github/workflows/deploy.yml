@@ -13,7 +13,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
   deploy:
+    needs: ci
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -23,7 +26,8 @@ jobs:
         env:
           DEPLOY_SHA: ${{ github.sha }}
           DEPLOY_PATH: ${{ vars.VPS_DEPLOY_PATH || '/home/victor/computer-vision-visual-search' }}
-          PROXY_NETWORK: ${{ vars.VPS_PROXY_NETWORK }}
+          PROXY_NETWORK: ${{ vars.VPS_PROXY_NETWORK || 'proxy-network' }}
+          PUBLIC_URL: ${{ vars.VPS_PUBLIC_URL || 'https://visual-search.victorjohnson.dev' }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
@@ -31,7 +35,7 @@ jobs:
           fingerprint: ${{ secrets.VPS_HOST_FINGERPRINT }}
           port: ${{ vars.VPS_PORT || '22' }}
           command_timeout: 20m
-          envs: DEPLOY_SHA,DEPLOY_PATH,PROXY_NETWORK
+          envs: DEPLOY_SHA,DEPLOY_PATH,PROXY_NETWORK,PUBLIC_URL
           script: |
             bash -se <<'DEPLOY'
             set -euo pipefail
@@ -56,22 +60,5 @@ jobs:
               exit 1
             fi
 
-            export IMAGE_TAG="$DEPLOY_SHA"
-            compose=(docker compose -f compose.yaml)
-            if [ -n "${PROXY_NETWORK:-}" ]; then
-              export PROXY_NETWORK
-              docker network inspect "$PROXY_NETWORK" >/dev/null
-              compose+=(-f deploy/compose.npm.yaml)
-            fi
-
-            "${compose[@]}" config --quiet
-            "${compose[@]}" build app
-            # First deploy downloads data; subsequent deploys reuse the volume.
-            "${compose[@]}" --profile setup run --rm -T prepare </dev/null
-            if ! "${compose[@]}" up -d --no-build --wait --wait-timeout 120 app; then
-              "${compose[@]}" logs --tail=100 app
-              exit 1
-            fi
-            "${compose[@]}" ps app
-            echo "Deployed $DEPLOY_SHA successfully."
+            bash scripts/deploy.sh
             DEPLOY
